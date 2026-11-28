@@ -1,4 +1,5 @@
 import sharp from 'sharp';
+import { PDFDocument } from 'pdf-lib';
 import { writeFile } from 'node:fs/promises';
 import { test, expect, type Page, type APIRequestContext } from '@playwright/test';
 import { emptyData, newLine } from '../../src/config/defaults';
@@ -325,12 +326,9 @@ test('paginates long documents live and produces multiple PDF pages', async ({ p
   await expect(page.getByRole('button', { name: 'Next preview page' })).toBeEnabled();
   const pdf = await page.request.get(`/api/invoices/${d.id}/pdf`);
   expect(pdf.status()).toBe(200);
-  expect(
-    ((await pdf.body()).toString('latin1').match(/\/Type\s*\/Page\b/g) ?? []).length,
-  ).toBeGreaterThan(1);
-  expect(((await pdf.body()).toString('latin1').match(/\/Type\s*\/Page\b/g) ?? []).length).toBe(
-    await preview.locator('.pagedjs_page').count(),
-  );
+  const parsedPDF = await PDFDocument.load(await pdf.body());
+  expect(parsedPDF.getPageCount()).toBeGreaterThan(1);
+  expect(parsedPDF.getPageCount()).toBe(await preview.locator('.pagedjs_page').count());
   await page.screenshot({ path: 'artifacts/editor-desktop.png', fullPage: true });
 });
 
@@ -908,7 +906,7 @@ test('supports editable automatic numbers and prints only full-size invoice page
     preferCSSPageSize: true,
     printBackground: true,
   });
-  expect((gstPrint.toString('latin1').match(/\/Type\s*\/Page\b/g) ?? []).length).toBe(1);
+  expect((await PDFDocument.load(gstPrint)).getPageCount()).toBe(1);
   expect(gstPrint.subarray(0, 4).toString()).toBe('%PDF');
   await page.emulateMedia({ media: 'screen' });
   await page.getByLabel('GST treatment', { exact: true }).selectOption('NON_GST');
@@ -927,7 +925,7 @@ test('supports editable automatic numbers and prints only full-size invoice page
     preferCSSPageSize: true,
     printBackground: true,
   });
-  expect((nonGSTPrint.toString('latin1').match(/\/Type\s*\/Page\b/g) ?? []).length).toBe(1);
+  expect((await PDFDocument.load(nonGSTPrint)).getPageCount()).toBe(1);
   await page.emulateMedia({ media: 'screen' });
   await page.getByRole('button', { name: 'Save document', exact: true }).click();
   await expect(page.locator('.save-status')).toContainText('All changes saved');

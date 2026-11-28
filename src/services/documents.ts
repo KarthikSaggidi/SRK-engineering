@@ -1,5 +1,6 @@
 import { renderDocument, htmlDocument, templateCSS } from '@/lib/renderer';
 import { imageData } from '@/lib/storage';
+import { loadSnapshot, storeSnapshot } from '@/lib/snapshot-storage';
 import QRCode from 'qrcode';
 import { z } from 'zod';
 import { Prisma } from '@prisma/client';
@@ -72,9 +73,10 @@ export async function getDocument(id: string, tx: Prisma.TransactionClient = db)
     doc.kind === 'FORM22' && doc.invoiceId
       ? await tx.document.findUnique({ where: { id: doc.invoiceId }, select: { snapshot: true } })
       : null;
-  const sourceCompany = (sourceInvoice?.snapshot as unknown as Snapshot | null)?.company;
+  const sourceCompany = (await loadSnapshot(sourceInvoice?.snapshot ?? null))?.company;
   const result = {
     ...doc,
+    snapshot: await loadSnapshot(doc.snapshot),
     ...(sourceCompany ? { sourceCompany } : {}),
     ...(doc.kind === 'INVOICE' ? await balance(tx, id) : {}),
   };
@@ -225,7 +227,7 @@ async function syncInvoiceForm22(
 ) {
   const linked = await tx.document.findUnique({ where: { invoiceId: invoice.id } });
   if (linked?.status !== 'DRAFT') return;
-  const source = ((invoice.snapshot as unknown as Snapshot | null)?.data ??
+  const source = ((await loadSnapshot(invoice.snapshot))?.data ??
     invoice.data) as unknown as DocumentData;
   const dates = form22Dates({ ...invoice, data: source });
   await tx.document.update({
@@ -285,12 +287,9 @@ export async function createForm22(invoiceId: string, actor: Actor) {
     if (!invoice.number) throw new AppError('Save the invoice number before creating Form 22.');
     const existing = await tx.document.findUnique({ where: { invoiceId } });
     if (existing && existing.status !== 'DRAFT') return existing;
-    const source = structuredClone(
-      ((invoice.snapshot as unknown as Snapshot | null)?.data ??
-        invoice.data) as unknown as DocumentData,
-    );
-    const company =
-      (invoice.snapshot as unknown as Snapshot | null)?.company ?? (await business(tx));
+    const frozen = await loadSnapshot(invoice.snapshot);
+    const source = structuredClone((frozen?.data ?? invoice.data) as unknown as DocumentData);
+    const company = frozen?.company ?? (await business(tx));
     source.manufacturer = {
       name: company.name,
       address: company.billingAddress ?? '',
@@ -401,7 +400,7 @@ export async function saveDocument(input: unknown, actor: Actor, id?: string) {
         'Invoice',
       );
       if (source.status === 'CANCELLED') throw new AppError('The linked invoice is cancelled.');
-      const sourceData = ((source.snapshot as unknown as Snapshot | null)?.data ??
+      const sourceData = ((await loadSnapshot(source.snapshot))?.data ??
         source.data) as unknown as DocumentData;
       value.customerId = source.customerId;
       const dates = form22Dates({ ...source, data: sourceData });
@@ -558,7 +557,7 @@ export async function buildSnapshot(
       ? await tx.document.findUnique({ where: { id: doc.invoiceId }, select: { snapshot: true } })
       : null;
   const company =
-    (sourceInvoice?.snapshot as unknown as Snapshot | null)?.company ?? (await business(tx));
+    (await loadSnapshot(sourceInvoice?.snapshot ?? null))?.company ?? (await business(tx));
   const template = doc.templateId
     ? await tx.template.findUnique({ where: { id: doc.templateId } })
     : await tx.template.findFirst({
@@ -719,7 +718,7 @@ export async function documentAction(
         data: {
           number: assignedNumber,
           status: issuedStatus,
-          snapshot: json(snapshot),
+          snapshot: await storeSnapshot(snapshot),
           version: { increment: 1 },
         },
       });
@@ -831,7 +830,7 @@ export async function createCredit(
         'Credit must not exceed the outstanding balance. Refund or reallocate existing payments first.',
       );
     const assigned = await number(tx, 'CREDIT_NOTE', new Date());
-    const original = doc.snapshot as unknown as Snapshot;
+    const original = found(await loadSnapshot(doc.snapshot), 'Issued snapshot');
     const creditData = {
       ...emptyData(),
       customer: original.data.customer,
@@ -873,7 +872,7 @@ export async function createCredit(
         number: assigned,
         amount: amount.toFixed(2),
         reason: input.reason,
-        snapshot: json(snapshot),
+        snapshot: await storeSnapshot(snapshot),
         idempotencyKey: input.idempotencyKey,
       },
     });
@@ -891,7 +890,7 @@ export async function createCredit(
 }
 export async function documentSnapshot(id: string, forOutput = false) {
   const doc = await getDocument(id);
-  const snapshot = (doc.snapshot as unknown as Snapshot | null) ?? (await buildSnapshot(db, doc));
+  const snapshot = doc.snapshot ?? (await buildSnapshot(db, doc));
   if (forOutput && doc.kind === 'FORM22' && snapshot.template.layout === 'SRK_FORM22A') {
     const missing = missingForm22Details(snapshot.data, snapshot.data.vehicle.receivedDate || '');
     if (missing.length)

@@ -17,6 +17,9 @@ import { saveTemplate, templateAction } from '../../src/services/templates';
 import { saveMaster } from '../../src/services/masters';
 import { saveSetting } from '../../src/services/settings';
 import { handleAPI } from '../../src/services/api';
+import { compactStorage } from '../../src/services/storage-maintenance';
+import { isCompressedJSON } from '../../src/lib/compression';
+import { loadSnapshot } from '../../src/lib/snapshot-storage';
 import type { DocumentData } from '../../src/types/domain';
 import type { Document as StoredDocument } from '@prisma/client';
 // These tests use a dedicated schema. The runner refuses the application schema.
@@ -127,6 +130,74 @@ beforeAll(async () => {
 });
 afterAll(() => db.$disconnect());
 describe('persistent financial workflows', () => {
+  it('compacts legacy snapshots and receipts without changing financial history or its protections', async () => {
+    const source = await issue();
+    const frozen = (await documentSnapshot(source.id)).snapshot;
+    const legacy = await db.document.create({
+      data: {
+        kind: 'INVOICE',
+        status: 'ISSUED',
+        number: '900000001',
+        customerId,
+        date: new Date('2026-11-26'),
+        total: '118',
+        data: json(frozen.data),
+        snapshot: json(frozen),
+      },
+    });
+    const receipt = await db.payment.create({
+      data: {
+        number: 'LEGACY-STORAGE-RECEIPT',
+        customerId,
+        date: new Date('2026-11-26'),
+        amount: '118',
+        method: 'UPI',
+        idempotencyKey: crypto.randomUUID(),
+        data: json({ receipt: frozen, currency: 'INR' }),
+      },
+    });
+    const credit = await db.creditNote.create({
+      data: {
+        documentId: legacy.id,
+        number: 'LEGACY-STORAGE-CREDIT',
+        amount: '1',
+        reason: 'Storage fixture',
+        snapshot: json(frozen),
+        idempotencyKey: crypto.randomUUID(),
+      },
+    });
+    expect((await compactStorage()).mode).toBe('preview');
+    expect(
+      isCompressedJSON(
+        (await db.document.findUniqueOrThrow({ where: { id: legacy.id } })).snapshot,
+      ),
+    ).toBe(false);
+    const compacted = await compactStorage(true);
+    expect(compacted.snapshotsChanged).toBeGreaterThanOrEqual(2);
+    expect(compacted.receiptsChanged).toBe(1);
+    const after = await db.document.findUniqueOrThrow({ where: { id: legacy.id } });
+    expect(after.version).toBe(legacy.version);
+    expect(after.updatedAt).toEqual(legacy.updatedAt);
+    expect(after.total).toEqual(legacy.total);
+    expect((await documentSnapshot(legacy.id)).snapshot).toEqual(frozen);
+    expect(
+      await loadSnapshot(
+        (await db.creditNote.findUniqueOrThrow({ where: { id: credit.id } })).snapshot,
+      ),
+    ).toEqual(frozen);
+    const storedReceipt = (await db.payment.findUniqueOrThrow({ where: { id: receipt.id } }))
+      .data as { receipt: unknown };
+    expect(await loadSnapshot(storedReceipt.receipt)).toEqual(frozen);
+    await expect(
+      db.document.update({ where: { id: legacy.id }, data: { total: '1' } }),
+    ).rejects.toThrow('immutable');
+    await expect(
+      db.payment.update({ where: { id: receipt.id }, data: { amount: '1' } }),
+    ).rejects.toThrow('immutable');
+    const again = await compactStorage(true);
+    expect(again.snapshotsChanged).toBe(0);
+    expect(again.receiptsChanged).toBe(0);
+  });
   it('creates, edits and detects stale drafts', async () => {
     const d = await draft();
     const updated = await saveDocument(
@@ -164,6 +235,11 @@ describe('persistent financial workflows', () => {
     expect(doc.total.toString()).toBe('118');
     expect(doc.number).toMatch(/^[1-9][0-9]*$/);
     const before = await documentSnapshot(doc.id);
+    const stored = await db.document.findUniqueOrThrow({ where: { id: doc.id } });
+    expect(isCompressedJSON(stored.snapshot)).toBe(true);
+    expect(JSON.stringify(stored.snapshot).length).toBeLessThan(
+      JSON.stringify(before.snapshot).length,
+    );
     await saveSetting(
       'business',
       {

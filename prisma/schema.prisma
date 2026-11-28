@@ -192,13 +192,18 @@ model Sequence {
 }
 
 model Upload {
-  id        String   @id @default(cuid())
-  name      String
-  key       String   @unique
-  mime      String
-  size      Int
-  ownerId   String
-  createdAt DateTime @default(now())
+  id         String   @id @default(cuid())
+  name       String
+  key        String
+  mime       String
+  size       Int
+  storedSize Int?
+  encoding   String   @default("identity")
+  sha256     String?
+  ownerId    String
+  createdAt  DateTime @default(now())
+
+  @@index([key])
 }
 
 model AuditLog {

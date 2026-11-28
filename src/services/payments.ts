@@ -8,6 +8,7 @@ import { balance, buildSnapshot } from './documents';
 import { emptyData, newLine, paymentMethods } from '@/config/defaults';
 import { renderDocument, htmlDocument, documentCSS } from '@/lib/renderer';
 import type { Party } from '@/types/domain';
+import { storeSnapshot } from '@/lib/snapshot-storage';
 async function allocate(
   tx: Prisma.TransactionClient,
   paymentId: string,
@@ -100,7 +101,7 @@ export async function createPayment(input: unknown, actor: Actor) {
         notes: value.notes,
         idempotencyKey: value.idempotencyKey,
         data: json({
-          receipt,
+          receipt: await storeSnapshot(receipt),
           currency,
           bankId: value.bankId,
           chequeNumber: value.chequeNumber,

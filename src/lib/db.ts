@@ -1,4 +1,5 @@
 import { PrismaClient, Prisma } from '@prisma/client';
+import { setTimeout as retryDelay } from 'node:timers/promises';
 const globalDB = globalThis as unknown as { prisma?: PrismaClient };
 export const db = globalDB.prisma ?? new PrismaClient();
 if (process.env.NODE_ENV !== 'production') globalDB.prisma = db;
@@ -15,8 +16,11 @@ export async function transaction<T>(
         e instanceof Prisma.PrismaClientKnownRequestError &&
         (e.code === 'P2034' || e.code === 'P2002') &&
         attempt < 4
-      )
+      ) {
+        // Stagger conflicting requests so simultaneous document creation can settle.
+        await retryDelay(10 * 2 ** attempt + Math.floor(Math.random() * 15));
         continue;
+      }
       throw e;
     }
   }

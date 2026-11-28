@@ -48,8 +48,17 @@ import QRCode from 'qrcode';
 import { upload, readUpload, imageData } from '@/lib/storage';
 import { renderDocument, htmlDocument } from '@/lib/renderer';
 import { generatePDF } from '@/lib/pdf';
+import { loadSnapshot } from '@/lib/snapshot-storage';
 const ok = (data: unknown, status = 200) =>
   Response.json({ data }, { status, headers: { 'Cache-Control': 'private, no-store' } });
+async function readableRecord<T extends object>(record: T) {
+  const data = (record as { data?: Record<string, unknown> }).data;
+  return {
+    ...record,
+    ...('snapshot' in record ? { snapshot: await loadSnapshot(record.snapshot) } : {}),
+    ...(data?.receipt ? { data: { ...data, receipt: await loadSnapshot(data.receipt) } } : {}),
+  };
+}
 function csrf(request: Request) {
   if (['GET', 'HEAD'].includes(request.method)) return;
   const origin = request.headers.get('origin');
@@ -201,7 +210,7 @@ export async function handleAPI(request: Request, path: string[]) {
         if (method === 'POST') {
           need('create');
           const input = await body(request);
-          return ok(await saveDocument({ ...input, kind }, actor), 201);
+          return ok(await readableRecord(await saveDocument({ ...input, kind }, actor)), 201);
         }
       } else {
         const record = await getDocument(id);
@@ -210,7 +219,11 @@ export async function handleAPI(request: Request, path: string[]) {
           if (method === 'GET') return ok(record);
           if (method === 'PATCH') {
             need('edit');
-            return ok(await saveDocument({ ...(await body(request)), kind }, actor, id));
+            return ok(
+              await readableRecord(
+                await saveDocument({ ...(await body(request)), kind }, actor, id),
+              ),
+            );
           }
           if (method === 'DELETE') {
             need('delete');
@@ -219,7 +232,9 @@ export async function handleAPI(request: Request, path: string[]) {
         }
         if (action === 'payments' && method === 'GET') return ok(await documentPayments(id));
         if (kind === 'INVOICE' && action === 'vehicle-dates' && method === 'POST')
-          return ok(await saveInvoiceVehicleDates(id, await body(request), actor));
+          return ok(
+            await readableRecord(await saveInvoiceVehicleDates(id, await body(request), actor)),
+          );
         if (action === 'preview' && method === 'GET') return ok(await documentSnapshot(id));
         if (action === 'pdf' && method === 'GET') {
           await rateLimit(`pdf:${actor.id}`, 20, 60);
@@ -233,7 +248,9 @@ export async function handleAPI(request: Request, path: string[]) {
           });
         }
         if (method === 'POST')
-          return ok(await documentAction(id, action, await body(request), actor));
+          return ok(
+            await readableRecord(await documentAction(id, action, await body(request), actor)),
+          );
       }
     }
     if (resource === 'payments') {
@@ -241,20 +258,22 @@ export async function handleAPI(request: Request, path: string[]) {
         if (method === 'GET') return ok(await listPayments(url));
         if (method === 'POST') {
           need('payments');
-          return ok(await createPayment(await body(request), actor), 201);
+          return ok(await readableRecord(await createPayment(await body(request), actor)), 201);
         }
       } else {
         if (!action && method === 'GET')
           return ok(
-            found(
-              await db.payment.findUnique({
-                where: { id },
-                include: {
-                  customer: true,
-                  allocations: { include: { document: true } },
-                  refunds: true,
-                },
-              }),
+            await readableRecord(
+              found(
+                await db.payment.findUnique({
+                  where: { id },
+                  include: {
+                    customer: true,
+                    allocations: { include: { document: true } },
+                    refunds: true,
+                  },
+                }),
+              ),
             ),
           );
         if (action === 'receipt' && method === 'GET') {
@@ -268,7 +287,9 @@ export async function handleAPI(request: Request, path: string[]) {
               },
             }),
           );
-          const frozen = (payment.data as unknown as { receipt?: Snapshot }).receipt;
+          const frozen = await loadSnapshot(
+            (payment.data as unknown as { receipt?: unknown }).receipt ?? null,
+          );
           if (frozen?.renderedHtml) {
             let html = frozen.renderedHtml;
             if (payment.status === 'REVERSED')
@@ -351,13 +372,15 @@ export async function handleAPI(request: Request, path: string[]) {
         }
         if (method === 'POST') {
           need('payments');
-          return ok(await paymentAction(id, action, await body(request), actor));
+          return ok(
+            await readableRecord(await paymentAction(id, action, await body(request), actor)),
+          );
         }
       }
     }
     if (resource === 'credit-notes' && id && action === 'pdf' && method === 'GET') {
       const credit = found(await db.creditNote.findUnique({ where: { id } }), 'Credit note');
-      const snapshot = credit.snapshot as unknown as Snapshot;
+      const snapshot = found(await loadSnapshot(credit.snapshot), 'Credit snapshot');
       if (!snapshot.renderedHtml) throw new AppError('Historical credit PDF unavailable.');
       const pdf = await generatePDF(snapshot.renderedHtml, snapshot.template);
       return new Response(new Uint8Array(pdf), {
@@ -394,7 +417,7 @@ export async function handleAPI(request: Request, path: string[]) {
             idempotencyKey: z.string().min(16),
           })
           .parse(await body(request));
-        return ok(await createCredit(input, actor), 201);
+        return ok(await readableRecord(await createCredit(input, actor)), 201);
       }
     }
     if (['customers', 'products'].includes(resource) && id === 'import' && method === 'POST') {

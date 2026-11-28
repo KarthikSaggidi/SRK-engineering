@@ -130,7 +130,20 @@ Run `npm run notify` every 15–60 minutes from a trusted cron / systemd timer w
 
 ## Storage, backups and restores
 
-Local storage is private and served only by authenticated download endpoints. For S3, enable block-public-access, bucket encryption, object versioning, a restricted service identity, and offsite replication / lifecycle retention. The application uses unique keys and server-side encryption. Never expose a public bucket or mount uploads under public/.
+Local storage is private and served only by authenticated download endpoints. For S3, enable block-public-access, bucket encryption, object versioning, a restricted service identity, and offsite replication / lifecycle retention. The application uses content-addressed object keys and server-side encryption. Never expose a public bucket or mount uploads under public/.
+
+Storage compression is automatic and uses free local libraries. Generated PDFs use lossless object-stream compression and retain the smaller result; text, fonts, page geometry and print quality are preserved. PDFs are generated on demand rather than saved as another copy of each document. Issued document snapshots, credit notes and payment receipt snapshots use versioned Brotli archives with SHA-256 verification, transparent decoding and a bounded expanded size. Legacy uncompressed records remain readable. Searchable business fields remain ordinary PostgreSQL columns/JSON, with PostgreSQL's native TOAST compression for large values.
+
+Uploaded PDFs and images are stored with lossless Brotli compression when it saves space; small or already compressed files retain their original bytes. Identical uploads share one physical object while retaining separate names, IDs and owners. Downloads and WhatsApp attachments are reconstructed byte for byte, including any signatures in uploaded PDFs. Original and stored byte counts are recorded. Internal business-image PNG encoding also uses maximum lossless compression.
+
+To compact existing storage, preview the savings and then apply:
+
+```sh
+npm run storage:compact
+npm run storage:compact -- --apply
+```
+
+Apply creates a restorable compressed database/local-files backup before making changes. Run with PostgreSQL client tools and the table-owner maintenance credentials during a maintenance window. Historical snapshots are verified by decoding before their storage encoding changes; document numbers, financial fields, versions and timestamps are preserved. Brief exclusive table locks isolate each historical document/receipt rewrite, and its history trigger is restored within the same transaction, including on rollback. Concurrent changes are checked before updating. Running the command again is safe. Existing local uploads are compacted and old files are removed only after their references move. Existing remote S3 objects are skipped because they require a separately verified bucket backup; new S3 uploads use compression and duplicate prevention automatically.
 
 Run `scripts/backup.sh` with DATABASE_URL and storage environment exported. It writes a PostgreSQL custom-format dump, private local upload archive, and SHA-256 manifest under BACKUP_DIRECTORY with restrictive permissions. For a consistent database-plus-files backup, pause document and upload writes during the snapshot or coordinate a filesystem / volume snapshot. Copy encrypted backups to a separate failure domain. Suggested policy: retain 7 daily, 4 weekly and 12 monthly backups, adjusting for your business requirements. Cleanup is an operator responsibility; the script deliberately never deletes backups automatically.
 

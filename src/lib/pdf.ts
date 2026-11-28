@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { TemplateConfig } from '@/types/domain';
 import { paginationCSS, printingCSS, paperDimensions } from './pagination';
 import { AppError } from './errors';
+import { compressGeneratedPDF } from './pdf-compression';
 let running = 0;
 export async function generatePDF(html: string, config: TemplateConfig) {
   if (running >= 3) throw new AppError('PDF generation is busy. Please retry shortly.', 503);
@@ -43,7 +44,7 @@ export async function generatePDF(html: string, config: TemplateConfig) {
         { timeout: 30000 },
       );
       await page.addStyleTag({ content: printingCSS(config) });
-      return await page.pdf({
+      const pdf = await page.pdf({
         format: config.paper,
         landscape: config.landscape,
         printBackground: true,
@@ -51,6 +52,7 @@ export async function generatePDF(html: string, config: TemplateConfig) {
         displayHeaderFooter: false,
         margin: { top: 0, bottom: 0, left: 0, right: 0 },
       });
+      return await compressGeneratedPDF(pdf);
     } finally {
       await browser.close();
     }
