@@ -20,6 +20,8 @@ npm run dev
 
 Open http://localhost:3000. `dev:setup` creates one development administrator only if no accounts exist. Its randomly generated credentials are written to `.local/admin-credentials.txt` with owner-only permissions, excluded from Git and Docker. Change the password through Settings → My profile. This command refuses to run with NODE_ENV=production. Base seeding installs business defaults and separate document templates; it creates no users or financial records.
 
+Local development uses `.next-dev`; production builds use `.next`. These separate output directories prevent a production build from replacing the running development server's files. The pagination bundle is updated only when its content changes and is published atomically. Both cache directories are excluded from Git, Docker, formatting and linting.
+
 For production, use the explicit initial administrator command instead:
 
 ```sh
@@ -56,6 +58,8 @@ Examples of controlled bindings: `{{company.name}}`, `{{customer.name}}`, `{{doc
 Live previews use the shared HTML renderer, without creating PDFs on keystrokes. The Print button opens a dedicated authenticated page. Ctrl/Cmd+P and the browser Print menu use full-size document pages directly under the page body, so the editor, validation banners, controls and scaled iframe are excluded. Cancelling the browser print dialog leaves the application usable. Playwright Chromium creates A4 / A5 / Letter / Legal PDFs with repeated table headers, row break protection, explicit page-break blocks, and page numbering. Only the bundled trusted pagination code runs in its isolated page; templates cannot supply executable code, and all network requests are blocked. Embedded, validated image data supports business assets and UPI QR codes.
 
 Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` only when supplying a managed compatible Chromium installation. Docker includes the bundled browser and Linux dependencies. PDF concurrency is limited per process to bound memory use.
+
+The browser font policy permits same-origin and embedded data fonts so reference templates use the same bundled typefaces in editor previews, browser printing and generated PDFs. Browser tests verify loaded reference fonts and reject runtime, hydration and content-policy rendering errors.
 
 ## Authentication and permissions
 

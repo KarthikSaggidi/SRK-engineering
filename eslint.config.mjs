@@ -6,6 +6,7 @@ export default defineConfig([
   ...ts,
   globalIgnores([
     '.next/**',
+    '.next-dev/**',
     'public/paged-preview.js',
     '**/node_modules/**',
     'playwright-report/**',

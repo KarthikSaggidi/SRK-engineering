@@ -1,11 +1,37 @@
 import sharp from 'sharp';
 import { PDFDocument } from 'pdf-lib';
 import { writeFile } from 'node:fs/promises';
-import { test, expect, type Page, type APIRequestContext } from '@playwright/test';
+import {
+  test,
+  expect,
+  type Page,
+  type APIRequestContext,
+  type FrameLocator,
+} from '@playwright/test';
 import { emptyData, newLine } from '../../src/config/defaults';
 const email = process.env.E2E_EMAIL!,
   password = process.env.E2E_PASSWORD!;
 const origin = process.env.E2E_BASE_URL ?? 'http://localhost:3100';
+let renderingErrors: string[] = [];
+test.beforeEach(({ page }) => {
+  renderingErrors = [];
+  page.on('pageerror', (error) => renderingErrors.push(error.message));
+  page.on('console', (message) => {
+    if (
+      message.type() === 'error' &&
+      /Content Security Policy|hydration failed|Minified React error|Maximum update depth/i.test(
+        message.text(),
+      )
+    )
+      renderingErrors.push(message.text().replace(/data:[^']+/g, '[embedded asset]'));
+  });
+});
+test.afterEach(() => {
+  expect(
+    renderingErrors,
+    'Browser rendering must not raise runtime, hydration or CSP errors',
+  ).toEqual([]);
+});
 async function login(page: Page) {
   await page.goto('/login');
   await page.getByLabel('Email address').fill(email);
@@ -24,6 +50,14 @@ async function apiLogin(request: APIRequestContext) {
   await request.post('/api/auth/callback/credentials', {
     form: { csrfToken: csrf, email, password, json: 'true' },
   });
+}
+async function expectReferenceFonts(page: Page, preview: FrameLocator) {
+  const fontsLoaded = () => {
+    const faces = Array.from(document.fonts).filter((face) => face.family.startsWith('SRK'));
+    return faces.length > 0 && faces.every((face) => face.status === 'loaded');
+  };
+  await expect.poll(() => preview.locator('html').evaluate(fontsLoaded)).toBe(true);
+  await expect.poll(() => page.evaluate(fontsLoaded)).toBe(true);
 }
 test('protects pages, APIs and request origins', async ({ page, request }) => {
   await page.goto('/dashboard');
@@ -735,6 +769,7 @@ test('creates an SRK quotation from To address, purpose and amount without selec
   await expect(page.getByLabel('Amount (before GST)', { exact: true })).toHaveValue('70000');
   const preview = page.frameLocator('iframe');
   await expect(preview.getByText('HALF-CLOSED CONTAINER', { exact: true })).toBeVisible();
+  await expectReferenceFonts(page, preview);
   const quotationFooter = await preview.locator('.srk-footer').evaluate((el) => {
     const terms = el.querySelector('.srk-terms')!.getBoundingClientRect();
     const signature = el.querySelector('.srk-signature')!.getBoundingClientRect();
@@ -792,6 +827,7 @@ test('enters reference invoice details and uses the same vehicle data in preview
   await expect(frame.getByText('TAX INVOICE', { exact: true })).toBeVisible();
   await expect(frame.getByText('CHASSIS NO:-MB1AB42E9TRMV6165', { exact: true })).toBeVisible();
   await expect(frame.getByText('ENGINE NO:-MTH028701P', { exact: true })).toBeVisible();
+  await expectReferenceFonts(page, frame);
   await expect(frame.locator('.pagedjs_page')).toHaveCount(1);
   const invoiceFooter = await frame.locator('.srk-footer').evaluate((el) => {
     const terms = el.querySelector('.srk-terms')!.getBoundingClientRect();
@@ -829,6 +865,7 @@ test('enters reference invoice details and uses the same vehicle data in preview
   await expect(print.getByText('TAX INVOICE', { exact: true })).toBeVisible();
   await expect(print.getByText('ENGINE NO:-MTH028701P', { exact: true })).toBeVisible();
   await expect(print.locator('.pagedjs_page')).toHaveCount(1);
+  await expectReferenceFonts(page, print);
 });
 
 test('supports editable automatic numbers and prints only full-size invoice pages in GST and non-GST modes', async ({
@@ -1145,6 +1182,7 @@ test('generates the supplied Form 22 A layout from invoice details and separatel
   await expect(preview.locator('.form22a-date')).toContainText('26-11-2026');
   await expect(preview.locator('.pagedjs_page')).toHaveCount(1);
   await expect(preview.locator('.doc-watermark')).toHaveCount(0);
+  await expectReferenceFonts(page, preview);
   const pdf = await page.request.get(`/api/form22/${id}/pdf`);
   expect(pdf.ok()).toBeTruthy();
   expect(pdf.headers()['content-disposition']).toBe('attachment; filename="61- FORM 22A.pdf"');
@@ -1159,6 +1197,7 @@ test('generates the supplied Form 22 A layout from invoice details and separatel
   const print = page.frameLocator('iframe');
   await expect(print.locator('.form22a-received')).toContainText('28-07-2026');
   await expect(print.locator('.pagedjs_page')).toHaveCount(1);
+  await expectReferenceFonts(page, print);
   const secondData = {
     ...data,
     invoiceNumberMode: 'AUTO',

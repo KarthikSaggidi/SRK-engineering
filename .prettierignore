@@ -1,5 +1,6 @@
 node_modules
 .next
+.next-dev
 package-lock.json
 .env*
 storage
