@@ -1,0 +1,20 @@
+{
+  "name": "srk-whatsapp-bridge",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test bridge.test.mjs"
+  },
+  "dependencies": {
+    "whatsapp-web.js": "1.34.8"
+  },
+  "overrides": {
+    "puppeteer": "25.19.0",
+    "glob": "14.0.6",
+    "zip-stream": "7.0.5",
+    "basic-ftp": "6.2.6",
+    "zod": "4.6.7"
+  }
+}

@@ -1,0 +1,16 @@
+services:
+  whatsapp:
+    profiles: [whatsapp]
+    build: ./integrations/whatsapp
+    restart: unless-stopped
+    environment:
+      WHATSAPP_BRIDGE_TOKEN: ${WHATSAPP_BRIDGE_TOKEN:?Set WHATSAPP_BRIDGE_TOKEN}
+    volumes:
+      - whatsapp-session:/data
+    shm_size: 256mb
+    security_opt: [no-new-privileges:true]
+    logging:
+      driver: json-file
+      options: { max-size: '10m', max-file: '3' }
+volumes:
+  whatsapp-session:

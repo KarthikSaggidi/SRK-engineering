@@ -1,0 +1,236 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id             String   @id @default(cuid())
+  email          String   @unique
+  name           String
+  passwordHash   String
+  role           String   @default("VIEWER")
+  permissions    String[] @default([])
+  active         Boolean  @default(true)
+  sessionVersion Int      @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
+model PasswordResetToken {
+  id        String   @id @default(cuid())
+  email     String
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+}
+
+model Customer {
+  id        String     @id @default(cuid())
+  name      String
+  email     String     @default("")
+  phone     String     @default("")
+  gstin     String     @default("")
+  data      Json
+  active    Boolean    @default(true)
+  documents Document[]
+  payments  Payment[]
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  @@index([name])
+  @@index([phone])
+  @@index([gstin])
+}
+
+model Product {
+  id        String   @id @default(cuid())
+  name      String
+  sku       String   @unique
+  data      Json
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([name])
+}
+
+model Document {
+  id           String              @id @default(cuid())
+  kind         String
+  number       String?
+  status       String              @default("DRAFT")
+  customerId   String
+  customer     Customer            @relation(fields: [customerId], references: [id])
+  date         DateTime            @db.Date
+  dueDate      DateTime?           @db.Date
+  total        Decimal             @db.Decimal(20, 2)
+  data         Json
+  snapshot     Json?
+  templateId   String?
+  template     Template?           @relation(fields: [templateId], references: [id])
+  version      Int                 @default(1)
+  chassis      String?
+  engine       String?
+  receivedDate DateTime?           @db.Date
+  deliveryDate DateTime?           @db.Date
+  sourceId     String?             @unique
+  source       Document?           @relation("Conversion", fields: [sourceId], references: [id])
+  convertedTo  Document?           @relation("Conversion")
+  invoiceId    String?             @unique
+  invoice      Document?           @relation("InvoiceForm22", fields: [invoiceId], references: [id], onDelete: Restrict)
+  form22       Document?           @relation("InvoiceForm22")
+  allocations  PaymentAllocation[]
+  creditNotes  CreditNote[]
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+
+  @@unique([kind, number])
+  @@index([kind, status, date])
+  @@index([dueDate])
+  @@index([chassis])
+  @@index([engine])
+  @@index([customerId])
+}
+
+model Payment {
+  id             String              @id @default(cuid())
+  number         String              @unique
+  customerId     String
+  customer       Customer            @relation(fields: [customerId], references: [id])
+  date           DateTime            @db.Date
+  amount         Decimal             @db.Decimal(20, 2)
+  method         String
+  reference      String              @default("")
+  notes          String              @default("")
+  status         String              @default("POSTED")
+  idempotencyKey String              @unique
+  allocations    PaymentAllocation[]
+  refunds        Refund[]
+  data           Json
+  createdAt      DateTime            @default(now())
+
+  @@index([date])
+  @@index([reference])
+}
+
+model PaymentAllocation {
+  id         String   @id @default(cuid())
+  paymentId  String
+  payment    Payment  @relation(fields: [paymentId], references: [id])
+  documentId String
+  document   Document @relation(fields: [documentId], references: [id])
+  amount     Decimal  @db.Decimal(20, 2)
+  createdAt  DateTime @default(now())
+
+  @@unique([paymentId, documentId])
+}
+
+model Refund {
+  id             String   @id @default(cuid())
+  paymentId      String
+  payment        Payment  @relation(fields: [paymentId], references: [id])
+  amount         Decimal  @db.Decimal(20, 2)
+  reason         String
+  idempotencyKey String   @unique
+  createdAt      DateTime @default(now())
+}
+
+model CreditNote {
+  id             String   @id @default(cuid())
+  number         String   @unique
+  documentId     String
+  document       Document @relation(fields: [documentId], references: [id])
+  amount         Decimal  @db.Decimal(20, 2)
+  reason         String
+  snapshot       Json
+  idempotencyKey String   @unique
+  createdAt      DateTime @default(now())
+}
+
+model Template {
+  id           String            @id @default(cuid())
+  name         String
+  kind         String
+  status       String            @default("DRAFT")
+  isDefault    Boolean           @default(false)
+  version      Int               @default(1)
+  config       Json
+  verified     Boolean           @default(false)
+  verification Json?
+  documents    Document[]
+  versions     TemplateVersion[]
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+
+  @@index([kind, status])
+}
+
+model TemplateVersion {
+  id         String   @id @default(cuid())
+  templateId String
+  template   Template @relation(fields: [templateId], references: [id])
+  version    Int
+  config     Json
+  createdAt  DateTime @default(now())
+
+  @@unique([templateId, version])
+}
+
+model Setting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}
+
+model Sequence {
+  key   String @id
+  value Int    @default(0)
+}
+
+model Upload {
+  id        String   @id @default(cuid())
+  name      String
+  key       String   @unique
+  mime      String
+  size      Int
+  ownerId   String
+  createdAt DateTime @default(now())
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String
+  userName   String
+  action     String
+  entityType String
+  entityId   String
+  reason     String?
+  changes    Json?
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([entityType, entityId])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  eventKey  String
+  title     String
+  href      String
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@unique([userId, eventKey])
+  @@index([userId, read])
+}
+
+model RateLimit {
+  key       String   @id
+  count     Int      @default(1)
+  expiresAt DateTime
+}
