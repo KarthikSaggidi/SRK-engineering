@@ -1264,7 +1264,10 @@ test('keeps row action menus fully visible for one row, multiple rows and small 
     await expect(trigger).toBeFocused();
     await trigger.click();
     await visibleOptions(label);
-    await page.screenshot({ path: `artifacts/${moduleName}-single-row-menu.png`, fullPage: true });
+    // Full-page capture resizes the browser viewport and can dismiss native
+    // popovers on Linux. Capture the viewport whose visible options we tested.
+    await page.screenshot({ path: `artifacts/${moduleName}-single-row-menu.png`, fullPage: false });
+    await expect(menu).toBeVisible();
     if (moduleName === 'invoices') {
       await menu.getByRole('menuitem', { name: 'Share', exact: true }).click();
       await expect(
@@ -1281,8 +1284,9 @@ test('keeps row action menus fully visible for one row, multiple rows and small 
     await visibleOptions(label);
     await page.screenshot({
       path: `artifacts/${moduleName}-single-row-menu-mobile.png`,
-      fullPage: true,
+      fullPage: false,
     });
+    await expect(menu).toBeVisible();
     await page.keyboard.press('Escape');
     await page.setViewportSize({ width: 1280, height: 720 });
   }
